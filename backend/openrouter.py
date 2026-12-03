@@ -31,14 +31,35 @@ async def query_model(
         "messages": messages,
     }
 
-    if model != "google/gemini-2.5-flash":
-        payload["reasoning"] = {
-            "effort": "high"
-        }
-        payload["provider"] = {
-            "require_parameters": True
-        }
-        timeout = max(timeout, 600.0)
+    reasoning_levels = {
+        "openai/gpt-6.2-astra": "max",
+        "anthropic/claude-fable-5.2": "max",
+        "google/gemini-4-carbon": "high",
+        "x-ai/grok-4.7": "xhigh",
+    }
+
+    if model not in reasoning_levels:
+        raise RuntimeError(
+            f"No verified reasoning setting for {model}"
+        )
+
+    effort = reasoning_levels[model]
+
+    payload["reasoning"] = {
+        "effort": effort
+    }
+
+    payload["provider"] = {
+        "require_parameters": True,
+        "allow_fallbacks": True
+    }
+
+    timeout = max(timeout, 900.0)
+
+    print(
+        f"Council request: {model} | Reasoning: {effort}",
+        flush=True
+    )
 
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -47,10 +68,53 @@ async def query_model(
                 headers=headers,
                 json=payload
             )
+            data = response.json()
+
+            if data.get("error"):
+                error = data["error"]
+                print(
+                    f"OpenRouter error for {model}: "
+                    f"{error.get('code')} - {error.get('message')}",
+                    flush=True
+                )
+                return None
+
             response.raise_for_status()
 
-            data = response.json()
-            message = data['choices'][0]['message']
+            choices = data.get("choices")
+
+            if not choices:
+                print(
+                    f"No choices returned for {model}. "
+                    f"Response fields: {list(data.keys())}",
+                    flush=True
+                )
+                return None
+
+            choice = choices[0]
+
+            if choice.get("error"):
+                print(
+                    f"Provider error for {model}: "
+                    f"{choice['error']}",
+                    flush=True
+                )
+                return None
+
+            message = choice.get("message") or {}
+
+            if not message.get("content"):
+                print(
+                    f"Empty answer from {model}. "
+                    f"Finish reason: {choice.get('finish_reason')}",
+                    flush=True
+                )
+                return None
+
+            print(
+                f"Successful response: {model}",
+                flush=True
+            )
 
             return {
                 'content': message.get('content'),

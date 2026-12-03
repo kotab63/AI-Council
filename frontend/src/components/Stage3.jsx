@@ -9,6 +9,21 @@ export default function Stage3({ finalResponse }) {
   return (
     <div className="stage stage3">
       <h3 className="stage-title">Stage 3: Final Council Answer</h3>
+
+      {finalResponse.revisions?.length > 0 && (
+        <div className="markdown-content" style={{marginBottom: '20px'}}>
+          <h3>Deep Debate: Revisions and Rebuttals</h3>
+          <p>Each model reconsidered its answer after peer criticism.</p>
+          {finalResponse.revisions.map(item => (
+            <details key={item.model} style={{padding: '12px'}}>
+              <summary style={{cursor: 'pointer', fontWeight: 600}}>
+                {item.model.split('/').pop()} — Revised Answer
+              </summary>
+              <ReactMarkdown>{item.response}</ReactMarkdown>
+            </details>
+          ))}
+        </div>
+      )}
       <div className="final-response">
         <div className="chairman-label">
           Chairman: {finalResponse.model.split('/')[1] || finalResponse.model}
