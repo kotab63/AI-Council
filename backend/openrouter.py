@@ -43,7 +43,8 @@ async def query_model(
             f"No verified reasoning setting for {model}"
         )
 
-    effort = reasoning_levels[model]
+    from .council_options import select_effort
+    effort = select_effort(reasoning_levels[model])
 
     payload["reasoning"] = {
         "effort": effort

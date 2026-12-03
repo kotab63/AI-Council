@@ -48,6 +48,11 @@ async def stage2_collect_rankings(
         Tuple of (rankings list, label_to_model mapping)
     """
     # Create anonymized labels for responses (Response A, Response B, etc.)
+    from .council_options import council_mode
+
+    if council_mode.get() == "quick":
+        return [], {}
+
     labels = [chr(65 + i) for i in range(len(stage1_results))]  # A, B, C, ...
 
     # Create mapping from label to model name
@@ -221,24 +226,34 @@ async def stage3_synthesize_final(
     require_complete_council(
         stage1_results, "Independent analysis", "response"
     )
-    require_complete_council(
-        stage2_results, "Peer review", "ranking"
+    from .council_options import (
+        council_mode, reasoning_intensity, PLANNED_CALLS
     )
 
-    print("Deep Debate: Revision round started", flush=True)
+    mode = council_mode.get()
 
-    revisions = await asyncio.gather(*[
-        revise_council_answer(
-            model, user_query, stage1_results, stage2_results
+    if mode != "quick":
+        require_complete_council(
+            stage2_results, "Peer review", "ranking"
         )
-        for model in COUNCIL_MODELS
-    ])
 
-    require_complete_council(
-        revisions, "Revision round", "response"
-    )
+    revisions = []
 
-    print("Deep Debate: All revisions completed", flush=True)
+    if mode == "deep":
+        print("Deep Debate: Revision round started", flush=True)
+
+        revisions = await asyncio.gather(*[
+            revise_council_answer(
+                model, user_query, stage1_results, stage2_results
+            )
+            for model in COUNCIL_MODELS
+        ])
+
+        require_complete_council(
+            revisions, "Revision round", "response"
+        )
+
+        print("Deep Debate: All revisions completed", flush=True)
 
     labels = {
         item["model"]: f"Response {chr(65 + i)}"
@@ -296,7 +311,7 @@ Honor their requested format and length.
 Council evidence:
 """ + evidence
 
-    print("Deep Debate: Final synthesis started", flush=True)
+    print("Council: Final synthesis started", flush=True)
 
     response = await query_model(
         CHAIRMAN_MODEL,
@@ -312,7 +327,9 @@ Council evidence:
         "model": CHAIRMAN_MODEL,
         "response": text,
         "revisions": revisions,
-        "workflow": "deep-debate-v2"
+        "workflow": mode,
+        "reasoning": reasoning_intensity.get(),
+        "planned_calls": PLANNED_CALLS[mode]
     }
 
 

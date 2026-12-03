@@ -9,6 +9,15 @@ export default function Stage3({ finalResponse }) {
   return (
     <div className="stage stage3">
       <h3 className="stage-title">Stage 3: Final Council Answer</h3>
+      {finalResponse.planned_calls && (
+        <p style={{fontWeight: 600, padding: '8px'}}>
+          Mode: {finalResponse.workflow.toUpperCase()}
+          {' | Reasoning: '}
+          {finalResponse.reasoning.toUpperCase()}
+          {' | Planned calls: '}
+          {finalResponse.planned_calls}
+        </p>
+      )}
 
       {finalResponse.revisions?.length > 0 && (
         <div className="markdown-content" style={{marginBottom: '20px'}}>

@@ -11,6 +11,9 @@ export default function ChatInterface({
   isLoading,
 }) {
   const [input, setInput] = useState('');
+  const [mode, setMode] = useState('standard');
+  const [reasoning, setReasoning] = useState('high');
+  const callCount = {quick: 5, standard: 9, deep: 13};
   const messagesEndRef = useRef(null);
 
   const scrollToBottom = () => {
@@ -24,7 +27,7 @@ export default function ChatInterface({
   const handleSubmit = (e) => {
     e.preventDefault();
     if (input.trim() && !isLoading) {
-      onSendMessage(input);
+      onSendMessage(input, {mode, reasoning});
       setInput('');
     }
   };
@@ -121,7 +124,44 @@ export default function ChatInterface({
       </div>
 
       {conversation.messages.length === 0 && (
-        <form className="input-form" onSubmit={handleSubmit}>
+        <form className="input-form" style={{flexWrap: "wrap"}} onSubmit={handleSubmit}>
+          <div style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '12px',
+            alignItems: 'center',
+            width: '100%',
+            flexBasis: '100%',
+            padding: '12px'
+          }}>
+            <label>
+              Collaboration
+              <select
+                value={mode}
+                disabled={isLoading}
+                onChange={e => setMode(e.target.value)}
+                style={{marginLeft: '8px', padding: '8px'}}
+              >
+                <option value="quick">Quick - 5 calls</option>
+                <option value="standard">Standard - 9 calls</option>
+                <option value="deep">Deep - 13 calls</option>
+              </select>
+            </label>
+            <label>
+              Reasoning
+              <select
+                value={reasoning}
+                disabled={isLoading}
+                onChange={e => setReasoning(e.target.value)}
+                style={{marginLeft: '8px', padding: '8px'}}
+              >
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="maximum">Maximum</option>
+              </select>
+            </label>
+            <strong>{callCount[mode]} planned AI calls</strong>
+          </div>
           <textarea
             className="message-input"
             placeholder="Ask your question... (Shift+Enter for new line, Enter to send)"

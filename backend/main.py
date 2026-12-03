@@ -4,6 +4,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from typing import Literal
+from .council_options import council_mode, reasoning_intensity
 from typing import List, Dict, Any
 import uuid
 import json
@@ -32,6 +34,11 @@ class CreateConversationRequest(BaseModel):
 class SendMessageRequest(BaseModel):
     """Request to send a message in a conversation."""
     content: str
+
+
+class CouncilJobRequest(SendMessageRequest):
+    mode: Literal["quick", "standard", "deep"] = "deep"
+    reasoning: Literal["medium", "high", "maximum"] = "maximum"
 
 
 class ConversationMetadata(BaseModel):
@@ -199,6 +206,12 @@ COUNCIL_JOBS = {}
 
 
 async def process_council_job(job, conversation_id, request):
+    mode_token = council_mode.set(request.mode)
+    effort_token = reasoning_intensity.set(request.reasoning)
+    print(
+        f"Council mode: {request.mode} | Reasoning: {request.reasoning}",
+        flush=True
+    )
     try:
         response = await send_message_stream(conversation_id, request)
         async for chunk in response.body_iterator:
@@ -212,11 +225,13 @@ async def process_council_job(job, conversation_id, request):
         })
         print("Council error:", str(exc), flush=True)
     finally:
+        council_mode.reset(mode_token)
+        reasoning_intensity.reset(effort_token)
         job["done"] = True
 
 
 @app.post("/api/conversations/{conversation_id}/jobs")
-async def start_council_job(conversation_id: str, request: SendMessageRequest):
+async def start_council_job(conversation_id: str, request: CouncilJobRequest):
     if storage.get_conversation(conversation_id) is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
 

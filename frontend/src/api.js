@@ -73,13 +73,13 @@ export const api = {
    * @param {function} onEvent - Callback function for each event: (eventType, data) => void
    * @returns {Promise<void>}
    */
-  async sendMessageStream(conversationId, content, onEvent) {
+  async sendMessageStream(conversationId, content, options, onEvent) {
     const response = await fetch(
       `${API_BASE}/api/conversations/${conversationId}/jobs`,
       {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({content}),
+        body: JSON.stringify({content, ...options}),
       }
     );
 
