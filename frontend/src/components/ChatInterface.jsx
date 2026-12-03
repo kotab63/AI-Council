@@ -13,7 +13,13 @@ export default function ChatInterface({
   const [input, setInput] = useState('');
   const [mode, setMode] = useState('standard');
   const [reasoning, setReasoning] = useState('high');
-  const callCount = {quick: 5, standard: 9, deep: 13};
+  const callCount = {
+    quick: 5,
+    standard: 9,
+    deep: 13,
+    maximum: 21,
+    adaptive: '13–21'
+  };
   const messagesEndRef = useRef(null);
 
   const scrollToBottom = () => {
@@ -145,6 +151,8 @@ export default function ChatInterface({
                 <option value="quick">Quick - 5 calls</option>
                 <option value="standard">Standard - 9 calls</option>
                 <option value="deep">Deep - 13 calls</option>
+                <option value="maximum">Maximum - 21 calls</option>
+                <option value="adaptive">Adaptive - 13–21 calls</option>
               </select>
             </label>
             <label>

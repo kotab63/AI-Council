@@ -33,6 +33,56 @@ export default function Stage3({ finalResponse }) {
           ))}
         </div>
       )}
+      {finalResponse.adaptive_decision && (
+        <div style={{
+          padding: '14px',
+          marginBottom: '16px',
+          border: '1px solid #94a3b8',
+          borderRadius: '8px'
+        }}>
+          <h3>Adaptive Decision</h3>
+          <p>{finalResponse.adaptive_decision.reason}</p>
+          <p>
+            Planned calls: {finalResponse.planned_calls}
+            {' / Limit: '}
+            {finalResponse.call_limit}
+          </p>
+        </div>
+      )}
+
+      {finalResponse.second_round && (
+        <div className="markdown-content"
+             style={{marginBottom: '20px'}}>
+          <h3>Second Debate: Peer Criticism</h3>
+          <p>
+            {Object.entries(finalResponse.second_round.labels)
+              .map(([label, model]) =>
+                `${label}: ${model.split('/').pop()}`
+              ).join(' | ')}
+          </p>
+
+          {finalResponse.second_round.reviews.map(item => (
+            <details key={item.model} style={{padding: '12px'}}>
+              <summary style={{cursor: 'pointer', fontWeight: 600}}>
+                {item.model.split('/').pop()} — Second Review
+              </summary>
+              <ReactMarkdown>{item.ranking}</ReactMarkdown>
+            </details>
+          ))}
+
+          <h3>Final Revisions and Rebuttals</h3>
+
+          {finalResponse.second_round.revisions.map(item => (
+            <details key={item.model} style={{padding: '12px'}}>
+              <summary style={{cursor: 'pointer', fontWeight: 600}}>
+                {item.model.split('/').pop()} — Final Revision
+              </summary>
+              <ReactMarkdown>{item.response}</ReactMarkdown>
+            </details>
+          ))}
+        </div>
+      )}
+
       <div className="final-response">
         <div className="chairman-label">
           Chairman: {finalResponse.model.split('/')[1] || finalResponse.model}

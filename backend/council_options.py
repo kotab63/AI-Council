@@ -9,6 +9,8 @@ PLANNED_CALLS = {
     "quick": 5,
     "standard": 9,
     "deep": 13,
+    "maximum": 21,
+    "adaptive": 21,
 }
 
 def select_effort(maximum):

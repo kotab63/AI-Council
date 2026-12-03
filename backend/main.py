@@ -6,6 +6,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Literal
 from .council_options import council_mode, reasoning_intensity
+from .recovery import (
+    checkpoint_scope,
+    prepare_checkpoint,
+    is_resuming
+)
 from typing import List, Dict, Any
 import uuid
 import json
@@ -37,7 +42,7 @@ class SendMessageRequest(BaseModel):
 
 
 class CouncilJobRequest(SendMessageRequest):
-    mode: Literal["quick", "standard", "deep"] = "deep"
+    mode: Literal["quick", "standard", "deep", "maximum", "adaptive"] = "deep"
     reasoning: Literal["medium", "high", "maximum"] = "maximum"
 
 
@@ -144,10 +149,16 @@ async def send_message_stream(conversation_id: str, request: SendMessageRequest)
     # Check if this is the first message
     is_first_message = len(conversation["messages"]) == 0
 
+    if is_resuming() and len(conversation["messages"]) == 1:
+        is_first_message = True
+
     async def event_generator():
         try:
             # Add user message
-            storage.add_user_message(conversation_id, request.content)
+            if not is_resuming():
+                storage.add_user_message(
+                    conversation_id, request.content
+                )
 
             # Start title generation in parallel (don't await yet)
             title_task = None
@@ -212,7 +223,17 @@ async def process_council_job(job, conversation_id, request):
         f"Council mode: {request.mode} | Reasoning: {request.reasoning}",
         flush=True
     )
+    checkpoint_token = None
     try:
+        checkpoint_token = checkpoint_scope.set(
+            prepare_checkpoint(
+                conversation_id, request, storage
+            )
+        )
+
+        if is_resuming():
+            print("Council recovery: resuming interrupted turn", flush=True)
+
         response = await send_message_stream(conversation_id, request)
         async for chunk in response.body_iterator:
             event = json.loads(chunk.removeprefix("data: ").strip())
@@ -225,6 +246,9 @@ async def process_council_job(job, conversation_id, request):
         })
         print("Council error:", str(exc), flush=True)
     finally:
+        if checkpoint_token is not None:
+            checkpoint_scope.reset(checkpoint_token)
+
         council_mode.reset(mode_token)
         reasoning_intensity.reset(effort_token)
         job["done"] = True

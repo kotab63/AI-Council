@@ -55,6 +55,21 @@ async def query_model(
         "allow_fallbacks": True
     }
 
+    # Reserve sufficient generation space for Claude.
+    if model == "anthropic/claude-fable-5.2":
+        completion_budget = {
+            "medium": 8192,
+            "high": 16384,
+            "max": 32768,
+        }.get(effort, 32768)
+
+        payload["max_completion_tokens"] = completion_budget
+
+        print(
+            f"Claude completion budget: {completion_budget}",
+            flush=True
+        )
+
     timeout = max(timeout, 900.0)
 
     print(
@@ -62,7 +77,24 @@ async def query_model(
         flush=True
     )
 
+    from .recovery import (
+        claim_checkpoint,
+        read_checkpoint,
+        save_checkpoint
+    )
+
+    checkpoint = claim_checkpoint(payload)
+
     try:
+        cached = read_checkpoint(checkpoint)
+
+        if cached is not None:
+            print(
+                f"CHECKPOINT REUSED: {model}",
+                flush=True
+            )
+            return cached
+
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 OPENROUTER_API_URL,
@@ -102,6 +134,27 @@ async def query_model(
                 )
                 return None
 
+            usage = data.get("usage") or {}
+            details = usage.get(
+                "completion_tokens_details"
+            ) or {}
+
+            print(
+                f"Usage: {model} | "
+                f"Completion: {usage.get('completion_tokens')} | "
+                f"Reasoning: {details.get('reasoning_tokens')} | "
+                f"Cost: {usage.get('cost')} | "
+                f"Finish: {choice.get('finish_reason')}",
+                flush=True
+            )
+
+            if choice.get("finish_reason") == "length":
+                print(
+                    f"Token limit reached: {model}",
+                    flush=True
+                )
+                return None
+
             message = choice.get("message") or {}
 
             if not message.get("content"):
@@ -117,10 +170,19 @@ async def query_model(
                 flush=True
             )
 
-            return {
+            result = {
                 'content': message.get('content'),
                 'reasoning_details': message.get('reasoning_details')
             }
+
+            if checkpoint is not None:
+                save_checkpoint(checkpoint, result)
+                print(
+                    f"CHECKPOINT SAVED: {model}",
+                    flush=True
+                )
+
+            return result
 
     except Exception as e:
         print(f"Error querying model {model}: {e}")
