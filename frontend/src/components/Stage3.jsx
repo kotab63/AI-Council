@@ -83,6 +83,32 @@ export default function Stage3({ finalResponse }) {
         </div>
       )}
 
+      {finalResponse.budget && (
+        <div style={{
+          padding: '14px',
+          border: '1px solid #94a3b8',
+          borderRadius: '8px',
+          marginBottom: '16px'
+        }}>
+          <h3>Session Cost</h3>
+          <p>
+            Reported charges: $
+            {finalResponse.budget.reported_usd.toFixed(4)}
+          </p>
+          <p>
+            Unconfirmed reserved amount: $
+            {finalResponse.budget.held_usd.toFixed(4)}
+          </p>
+          <p>
+            Session budget: {
+              finalResponse.budget.session_limit === null
+                ? 'Unlimited'
+                : '$' + finalResponse.budget.session_limit
+            }
+          </p>
+        </div>
+      )}
+
       <div className="final-response">
         <div className="chairman-label">
           Chairman: {finalResponse.model.split('/')[1] || finalResponse.model}

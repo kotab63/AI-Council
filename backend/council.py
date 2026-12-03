@@ -121,6 +121,7 @@ Now provide your evaluation and ranking:"""
 
 
 def require_complete_council(results, phase, field):
+    from .budget import budget_message
     expected = set(COUNCIL_MODELS)
 
     received = {
@@ -135,7 +136,7 @@ def require_complete_council(results, phase, field):
     if missing:
         raise RuntimeError(
             f"{phase} incomplete. Missing or empty responses: "
-            + ", ".join(sorted(missing))
+            + ", ".join(sorted(missing)) + budget_message()
         )
 
     if received != expected or len(results) != len(expected):
@@ -475,9 +476,16 @@ Council evidence:
     text = response.get("content") if response else None
 
     if not isinstance(text, str) or not text.strip():
-        raise RuntimeError("Chairman failed to produce a final answer.")
+        from .budget import budget_message
+        raise RuntimeError(
+            "Chairman failed to produce a final answer."
+            + budget_message()
+        )
+
+    from .budget import budget_summary
 
     return {
+        "budget": budget_summary(),
         "model": CHAIRMAN_MODEL,
         "response": text,
         "revisions": revisions,

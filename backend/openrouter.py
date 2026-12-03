@@ -55,20 +55,19 @@ async def query_model(
         "allow_fallbacks": True
     }
 
-    # Reserve sufficient generation space for Claude.
-    if model == "anthropic/claude-fable-5.2":
-        completion_budget = {
-            "medium": 8192,
-            "high": 16384,
-            "max": 32768,
-        }.get(effort, 32768)
+    completion_budget = {
+        "medium": 8192,
+        "high": 16384,
+        "max": 32768,
+        "xhigh": 32768,
+    }[effort]
 
-        payload["max_completion_tokens"] = completion_budget
+    payload["max_completion_tokens"] = completion_budget
 
-        print(
-            f"Claude completion budget: {completion_budget}",
-            flush=True
-        )
+    print(
+        f"Completion ceiling: {model} | {completion_budget}",
+        flush=True
+    )
 
     timeout = max(timeout, 900.0)
 
@@ -95,6 +94,14 @@ async def query_model(
             )
             return cached
 
+        from .budget import reserve, settle, BudgetPaused
+
+        try:
+            reservation = reserve(payload)
+        except BudgetPaused as exc:
+            print(str(exc), flush=True)
+            return None
+
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 OPENROUTER_API_URL,
@@ -102,6 +109,7 @@ async def query_model(
                 json=payload
             )
             data = response.json()
+            settle(reservation, data)
 
             if data.get("error"):
                 error = data["error"]

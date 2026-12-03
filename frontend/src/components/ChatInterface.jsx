@@ -13,6 +13,8 @@ export default function ChatInterface({
   const [input, setInput] = useState('');
   const [mode, setMode] = useState('standard');
   const [reasoning, setReasoning] = useState('high');
+  const [budget, setBudget] = useState('5');
+  const [dailyBudget, setDailyBudget] = useState('10');
   const callCount = {
     quick: 5,
     standard: 9,
@@ -33,7 +35,13 @@ export default function ChatInterface({
   const handleSubmit = (e) => {
     e.preventDefault();
     if (input.trim() && !isLoading) {
-      onSendMessage(input, {mode, reasoning});
+      onSendMessage(input, {
+      mode,
+      reasoning,
+      budget_usd: budget === 'unlimited' ? null : Number(budget),
+      daily_budget_usd: dailyBudget === 'unlimited'
+        ? null : Number(dailyBudget)
+    });
       setInput('');
     }
   };
@@ -168,7 +176,39 @@ export default function ChatInterface({
                 <option value="maximum">Maximum</option>
               </select>
             </label>
+            <label>
+              Session budget
+              <select
+                value={budget}
+                disabled={isLoading}
+                onChange={e => setBudget(e.target.value)}
+                style={{marginLeft: '8px', padding: '8px'}}
+              >
+                {[1, 3, 5, 10, 15, 25].map(n => (
+                  <option key={n} value={n}>${n}</option>
+                ))}
+                <option value="unlimited">Unlimited</option>
+              </select>
+            </label>
+            <label>
+              Daily budget
+              <select
+                value={dailyBudget}
+                disabled={isLoading}
+                onChange={e => setDailyBudget(e.target.value)}
+                style={{marginLeft: '8px', padding: '8px'}}
+              >
+                {[5, 10, 15, 25, 50].map(n => (
+                  <option key={n} value={n}>${n}</option>
+                ))}
+                <option value="unlimited">Unlimited</option>
+              </select>
+            </label>
             <strong>{callCount[mode]} planned AI calls</strong>
+            <small style={{width: '100%'}}>
+              Budget checks use conservative estimates.
+              Actual provider charges may differ.
+            </small>
           </div>
           <textarea
             className="message-input"

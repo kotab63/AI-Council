@@ -44,6 +44,8 @@ class SendMessageRequest(BaseModel):
 class CouncilJobRequest(SendMessageRequest):
     mode: Literal["quick", "standard", "deep", "maximum", "adaptive"] = "deep"
     reasoning: Literal["medium", "high", "maximum"] = "maximum"
+    budget_usd: Literal[1, 3, 5, 10, 15, 25] | None = 5
+    daily_budget_usd: Literal[5, 10, 15, 25, 50] | None = 10
 
 
 class ConversationMetadata(BaseModel):
@@ -230,6 +232,10 @@ async def process_council_job(job, conversation_id, request):
                 conversation_id, request, storage
             )
         )
+
+        scope = checkpoint_scope.get()
+        scope["budget_usd"] = request.budget_usd
+        scope["daily_budget_usd"] = request.daily_budget_usd
 
         if is_resuming():
             print("Council recovery: resuming interrupted turn", flush=True)
