@@ -31,6 +31,15 @@ async def query_model(
         "messages": messages,
     }
 
+    if model != "google/gemini-2.5-flash":
+        payload["reasoning"] = {
+            "effort": "high"
+        }
+        payload["provider"] = {
+            "require_parameters": True
+        }
+        timeout = max(timeout, 600.0)
+
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(

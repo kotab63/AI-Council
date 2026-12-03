@@ -172,10 +172,14 @@ function App() {
       });
     } catch (error) {
       console.error('Failed to send message:', error);
-      // Remove optimistic messages on error
+      window.alert('Council error: ' + error.message);
       setCurrentConversation((prev) => ({
         ...prev,
-        messages: prev.messages.slice(0, -2),
+        messages: prev.messages.map((msg, index) =>
+          index === prev.messages.length - 1 && msg.role === 'assistant'
+            ? {...msg, loading: {stage1: false, stage2: false, stage3: false}}
+            : msg
+        ),
       }));
       setIsLoading(false);
     }

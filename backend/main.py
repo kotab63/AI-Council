@@ -194,6 +194,60 @@ async def send_message_stream(conversation_id: str, request: SendMessageRequest)
     )
 
 
+
+COUNCIL_JOBS = {}
+
+
+async def process_council_job(job, conversation_id, request):
+    try:
+        response = await send_message_stream(conversation_id, request)
+        async for chunk in response.body_iterator:
+            event = json.loads(chunk.removeprefix("data: ").strip())
+            job["events"].append(event)
+            print("Council:", event["type"], flush=True)
+    except Exception as exc:
+        job["events"].append({
+            "type": "error",
+            "message": str(exc)
+        })
+        print("Council error:", str(exc), flush=True)
+    finally:
+        job["done"] = True
+
+
+@app.post("/api/conversations/{conversation_id}/jobs")
+async def start_council_job(conversation_id: str, request: SendMessageRequest):
+    if storage.get_conversation(conversation_id) is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    for job in COUNCIL_JOBS.values():
+        if job["conversation_id"] == conversation_id and not job["done"]:
+            raise HTTPException(status_code=409, detail="Council already running")
+
+    job_id = str(uuid.uuid4())
+    job = {
+        "conversation_id": conversation_id,
+        "events": [],
+        "done": False
+    }
+    COUNCIL_JOBS[job_id] = job
+    job["task"] = asyncio.create_task(
+        process_council_job(job, conversation_id, request)
+    )
+    return {"job_id": job_id}
+
+
+@app.get("/api/council-jobs/{job_id}")
+async def get_council_job(job_id: str, after: int = 0):
+    job = COUNCIL_JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {
+        "events": job["events"][after:],
+        "done": job["done"]
+    }
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8001)

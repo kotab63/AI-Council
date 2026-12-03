@@ -2,7 +2,7 @@
  * API client for the LLM Council backend.
  */
 
-const API_BASE = 'http://localhost:8001';
+const API_BASE = '';
 
 export const api = {
   /**
@@ -75,41 +75,52 @@ export const api = {
    */
   async sendMessageStream(conversationId, content, onEvent) {
     const response = await fetch(
-      `${API_BASE}/api/conversations/${conversationId}/message/stream`,
+      `${API_BASE}/api/conversations/${conversationId}/jobs`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ content }),
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({content}),
       }
     );
 
     if (!response.ok) {
-      throw new Error('Failed to send message');
+      throw new Error(`Unable to start council: ${response.status}`);
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
+    const {job_id} = await response.json();
+    let offset = 0;
+    let failures = 0;
 
     while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      const chunk = decoder.decode(value);
-      const lines = chunk.split('\n');
-
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
-          const data = line.slice(6);
-          try {
-            const event = JSON.parse(data);
-            onEvent(event.type, event);
-          } catch (e) {
-            console.error('Failed to parse SSE event:', e);
-          }
+      let status;
+      try {
+        const result = await fetch(
+          `${API_BASE}/api/council-jobs/${job_id}?after=${offset}`,
+          {cache: 'no-store'}
+        );
+        if (!result.ok) {
+          throw new Error(`Status check failed: ${result.status}`);
         }
+        status = await result.json();
+        failures = 0;
+      } catch (error) {
+        failures++;
+        if (failures >= 5) throw error;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        continue;
       }
+
+      for (const event of status.events) {
+        offset++;
+        if (event.type === 'error') {
+          throw new Error(event.message);
+        }
+        onEvent(event.type, event);
+      }
+
+      if (status.done) return;
+      await new Promise(resolve => setTimeout(resolve, 2000));
     }
   },
+
 };
