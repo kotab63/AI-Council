@@ -39,15 +39,23 @@ def prepare_checkpoint(conversation_id, request, storage):
 
     turn = len(messages) - 1 if resume else len(messages)
 
-    session_key = digest({
+    from .config import CHAIRMAN_MODEL
+    members = getattr(request, "members", "all")
+    chairman = getattr(request, "chairman", CHAIRMAN_MODEL)
+    identity = {
         "conversation": conversation_id,
         "turn": turn,
         "content": request.content,
         "mode": request.mode,
         "reasoning": request.reasoning
-    })
+    }
+    if members != "all" or chairman != CHAIRMAN_MODEL:
+        identity.update(members=members, chairman=chairman)
+    session_key = digest(identity)
 
     return {
+        "members": members,
+        "chairman": chairman,
         "folder": CHECKPOINT_ROOT / session_key,
         "resume": resume,
         "counts": {}

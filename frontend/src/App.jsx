@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import StudioPanel from './components/StudioPanel';
 import ChatInterface from './components/ChatInterface';
 import { api } from './api';
 import './App.css';
 import './CouncilWorkspace.css';
 import './CouncilGlass.css';
+import './CouncilFluid.css';
 
 function App() {
   const [conversations, setConversations] = useState([]);
@@ -19,6 +20,49 @@ function App() {
   useEffect(()=>{try{localStorage.setItem('council-glass-theme',theme);}catch{}},[theme]);
   useEffect(()=>{try{localStorage.setItem('council-glass-pins',JSON.stringify(pins));}catch{}},[pins]);
   const [search, setSearch] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const deleteDialog = useRef(null);
+  const deleteInFlight = useRef(false);
+  const conversationRequest = useRef(0);
+
+  const requestDelete = conversation => {
+    if (isLoading || deleteInFlight.current) return;
+    setDeleteTarget(conversation);
+    setDeleteError('');
+    deleteDialog.current?.showModal();
+  };
+  const cancelDelete = () => {
+    if (deleteInFlight.current) return;
+    deleteDialog.current?.close();
+    setDeleteTarget(null);
+    setDeleteError('');
+  };
+  const confirmDelete = async () => {
+    if (!deleteTarget || isLoading || deleteInFlight.current) return;
+    deleteInFlight.current = true;
+    setDeleteBusy(true);
+    setDeleteError('');
+    const id = deleteTarget.id;
+    try {
+      await api.deleteConversation(id);
+      setConversations(old => old.filter(item => item.id !== id));
+      setPins(old => old.filter(item => item !== id));
+      if (currentConversationId === id) {
+        conversationRequest.current++;
+        setCurrentConversation(null);
+        setCurrentConversationId(null);
+      }
+      deleteDialog.current?.close();
+      setDeleteTarget(null);
+    } catch (error) {
+      setDeleteError(error.message || 'Unable to delete chat. Try again.');
+    } finally {
+      deleteInFlight.current = false;
+      setDeleteBusy(false);
+    }
+  };
 
   // Load conversations on mount
   useEffect(() => {
@@ -42,11 +86,12 @@ function App() {
   };
 
   const loadConversation = async (id) => {
+    const request = ++conversationRequest.current;
     try {
       const conv = await api.getConversation(id);
-      setCurrentConversation(conv);
+      if (request === conversationRequest.current) setCurrentConversation(conv);
     } catch (error) {
-      console.error('Failed to load conversation:', error);
+      if (request === conversationRequest.current) console.error('Failed to load conversation:', error);
     }
   };
 
@@ -58,6 +103,7 @@ function App() {
         { id: newConv.id, created_at: newConv.created_at, message_count: 0 },
         ...conversations,
       ]);
+      conversationRequest.current++;
       setCurrentConversation(newConv);
       setCurrentConversationId(newConv.id);
       setWorkspace('chat');
@@ -69,13 +115,17 @@ function App() {
 
   const handleSelectConversation = (id) => {
     if (isLoading) return;
-    setCurrentConversationId(id);
+    if (id !== currentConversationId) {
+      conversationRequest.current++;
+      setCurrentConversation(null);
+      setCurrentConversationId(id);
+    }
     setWorkspace('chat');
     setSidebarOpen(false);
   };
 
   const handleSendMessage = async (content, options) => {
-    if (!currentConversationId) return;
+    if (!currentConversationId || currentConversation?.id !== currentConversationId || deleteInFlight.current) return;
 
     setIsLoading(true);
     try {
@@ -191,6 +241,7 @@ function App() {
             console.log('Unknown event type:', eventType);
         }
       });
+      return true;
     } catch (error) {
       console.error('Failed to send message:', error);
       window.alert('Council error: ' + error.message);
@@ -204,6 +255,7 @@ function App() {
         ),
       }));
       setIsLoading(false);
+      return false;
     }
   };
 
@@ -213,9 +265,10 @@ function App() {
   const renderConversation = c => <div key={c.id} className={'cg-history-row'+(workspace==='chat'&&currentConversationId===c.id?' cg-selected':'')}>
     <button type="button" className="cg-history-main" title={c.title||'New conversation'} disabled={isLoading} onClick={()=>handleSelectConversation(c.id)}><span className="cg-history-icon" aria-hidden="true">◫</span><span>{c.title||'New conversation'}</span></button>
     <button type="button" className="cg-pin" aria-label={(pins.includes(c.id)?'Unpin ':'Pin ')+(c.title||'conversation')} aria-pressed={pins.includes(c.id)} onClick={()=>togglePin(c.id)}>{pins.includes(c.id)?'★':'☆'}</button>
+    <button type="button" className="cg-delete-chat" title="Delete chat" aria-label={'Delete '+(c.title||'conversation')} disabled={isLoading||deleteBusy} onClick={()=>requestDelete(c)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button>
   </div>;
   return (
-    <div className="app council-shell cg-shell" data-theme={theme}>
+    <div className="app council-shell cg-shell cg-fluid" data-theme={theme} data-workspace={workspace}>
       {sidebarOpen && <button type="button" aria-label="Close navigation" className="cw-overlay" onClick={()=>setSidebarOpen(false)}/>}
       <aside className={'cw-sidebar'+(sidebarOpen?' cw-sidebar-open':'')}>
         <div className="cw-brand"><span className="cg-orb" aria-hidden="true"/><span>Council<span className="cw-brand-sub">OCTOB3R STUDIO</span></span></div>
@@ -231,7 +284,7 @@ function App() {
       </aside>
       <main className="cw-main">
         <header className="cw-top cg-top"><button type="button" className="cw-menu" onClick={()=>setSidebarOpen(v=>!v)} aria-label="Toggle navigation">☰</button>
-          <nav className="cg-segment" aria-label="Workspaces">{[['chat','◫','Chat'],['studio','≋','Studio'],['library','▤','Library']].map(([id,icon,label])=><button key={id} type="button" aria-current={workspace===id?'page':undefined} onClick={()=>openWorkspace(id)}><span aria-hidden="true">{icon}</span>{label}</button>)}</nav>
+          <nav className="cg-segment" data-active={workspace} aria-label="Workspaces"><span className="cg-liquid-indicator" aria-hidden="true"/>{[['chat','◫','Chat'],['studio','≋','Studio'],['library','▤','Library']].map(([id,icon,label])=><button key={id} type="button" aria-current={workspace===id?'page':undefined} onClick={()=>openWorkspace(id)}><span aria-hidden="true">{icon}</span>{label}</button>)}</nav>
           <div className="cg-header-actions"><span className="cg-status" role="status">{isLoading?'Council working…':'Council'}</span>{workspace==='chat'&&<button type="button" className="cg-icon-button" aria-label="Toggle tools" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}>⚙</button>}</div>
         </header>
         <section className="cw-pane cw-chat-pane" hidden={workspace==='studio'}>
@@ -241,6 +294,13 @@ function App() {
           <StudioPanel isLoading={isLoading} visible={workspace==='studio'}/>
         </section>
       </main>
+      <dialog ref={deleteDialog} className="cg-delete-dialog" aria-labelledby="cg-delete-heading" aria-describedby="cg-delete-description" onCancel={event=>{event.preventDefault();cancelDelete();}}>
+        <div className="cg-delete-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></div>
+        <h2 id="cg-delete-heading">Delete this chat?</h2>
+        <p id="cg-delete-description"><strong>{deleteTarget?.title||'New conversation'}</strong> will be removed from your conversation history. Music Library documents, Studio reports and backups are not deleted.</p>
+        {deleteError&&<p role="alert" className="cg-delete-error">{deleteError}</p>}
+        <div className="cg-delete-actions"><button type="button" autoFocus disabled={deleteBusy} onClick={cancelDelete}>Cancel</button><button type="button" className="cg-danger-button" disabled={deleteBusy} onClick={confirmDelete}>{deleteBusy?'Deleting…':'Delete chat'}</button></div>
+      </dialog>
     </div>
   );
 }

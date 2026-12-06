@@ -5,6 +5,14 @@
 const API_BASE = '';
 
 export const api = {
+  async deleteConversation(conversationId) {
+    const response = await fetch(`${API_BASE}/api/conversations/${encodeURIComponent(conversationId)}`, {method:'DELETE'});
+    if (!response.ok) {
+      const data = await response.json().catch(()=>({}));
+      throw new Error(typeof data.detail==='string'?data.detail:`Unable to delete chat (HTTP ${response.status})`);
+    }
+    return response.json();
+  },
   /**
    * List all conversations.
    */
@@ -74,6 +82,13 @@ export const api = {
    * @returns {Promise<void>}
    */
   async sendMessageStream(conversationId, content, options, onEvent) {
+    if (options?.resume && (!options.members || !options.chairman)) {
+      const recovery = await fetch(`${API_BASE}/api/conversations/${conversationId}/resume-options`, {cache:'no-store'});
+      if (!recovery.ok) throw new Error('Could not verify recovery settings.');
+      const matches = (await recovery.json()).filter(x=>x.mode===options.mode && x.reasoning===options.reasoning && x.content===content);
+      if (matches.length!==1) throw new Error('Recovery settings are ambiguous or missing. No paid request started.');
+      options = {...options, members:matches[0].members, chairman:matches[0].chairman};
+    }
     const response = await fetch(
       `${API_BASE}/api/conversations/${conversationId}/jobs`,
       {
@@ -84,7 +99,8 @@ export const api = {
     );
 
     if (!response.ok) {
-      throw new Error(`Unable to start council: ${response.status}`);
+      const detail = await response.json().catch(()=>({}));
+      throw new Error(typeof detail.detail==='string'?detail.detail:`Unable to start council: ${response.status}`);
     }
 
     const {job_id} = await response.json();

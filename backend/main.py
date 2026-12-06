@@ -17,6 +17,8 @@ import json
 import asyncio
 
 from . import storage
+from .config import CHAIRMAN_MODEL
+from .routing import selected_models, validate_chair
 from .council import run_full_council, generate_conversation_title, stage1_collect_responses, stage2_collect_rankings, stage3_synthesize_final, calculate_aggregate_rankings
 
 app = FastAPI(title="LLM Council API")
@@ -45,6 +47,8 @@ class CouncilJobRequest(SendMessageRequest):
     mode: Literal["quick", "standard", "deep", "maximum", "adaptive"] = "deep"
     reasoning: Literal["medium", "high", "maximum"] = "maximum"
     resume: bool = False
+    members: Literal["all", "without_claude"] = "all"
+    chairman: str = CHAIRMAN_MODEL
     budget_usd: Literal[1, 3, 5, 10, 15, 25] | None = 5
     daily_budget_usd: Literal[5, 10, 15, 25, 50] | None = 10
 
@@ -100,6 +104,9 @@ async def send_message(conversation_id: str, request: SendMessageRequest):
     Send a message and run the 3-stage council process.
     Returns the complete response with all stages.
     """
+    raise HTTPException(status_code=410, detail="Use the budgeted Council jobs endpoint.")
+
+    # Legacy route retained for source compatibility; not externally callable.
     # Check if conversation exists
     conversation = storage.get_conversation(conversation_id)
     if conversation is None:
@@ -144,6 +151,8 @@ async def send_message_stream(conversation_id: str, request: SendMessageRequest)
     Send a message and stream the 3-stage council process.
     Returns Server-Sent Events as each stage completes.
     """
+    if checkpoint_scope.get() is None:
+        raise HTTPException(status_code=410, detail="Use the budgeted Council jobs endpoint.")
     # Check if conversation exists
     conversation = storage.get_conversation(conversation_id)
     if conversation is None:
@@ -278,6 +287,8 @@ async def start_council_job(conversation_id: str, request: CouncilJobRequest):
             option["mode"] == request.mode
             and option["reasoning"] == request.reasoning
             and option["content"] == request.content
+            and option["members"] == request.members
+            and option["chairman"] == request.chairman
             for option in options
         ):
             raise HTTPException(
@@ -292,6 +303,26 @@ async def start_council_job(conversation_id: str, request: CouncilJobRequest):
         if job["conversation_id"] == conversation_id and not job["done"]:
             raise HTTPException(status_code=409, detail="Council already running")
 
+    if not request.resume:
+        previous = storage.get_conversation(conversation_id)["messages"]
+        if previous and previous[-1]["role"] == "user":
+            raise HTTPException(409, "Interrupted turn: resume with its original settings or open a new chat.")
+    from .studio import preflight
+    try:
+        members = selected_models(request.members)
+        validate_chair(request.chairman, members)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await preflight(members, "chat")
+    # Recheck after awaiting catalog verification; no request dispatched yet.
+    if storage.get_conversation(conversation_id) is None:
+        raise HTTPException(404, "Conversation not found")
+    if any(j["conversation_id"] == conversation_id and not j["done"] for j in COUNCIL_JOBS.values()):
+        raise HTTPException(409, "Council already running")
+    if not request.resume and (previous := storage.get_conversation(conversation_id)["messages"]) and previous[-1]["role"] == "user":
+        raise HTTPException(409, "Interrupted turn: resume or open a new chat.")
+    if request.resume and not any(o["mode"]==request.mode and o["reasoning"]==request.reasoning and o["content"]==request.content and o["members"]==request.members and o["chairman"]==request.chairman for o in find_resume_options(conversation_id)):
+        raise HTTPException(409, "Recovery options changed; refresh the chat.")
     job_id = str(uuid.uuid4())
     job = {
         "conversation_id": conversation_id,
@@ -373,27 +404,14 @@ def find_resume_options(conversation_id):
         "maximum", "adaptive"
     ]:
         for reasoning in ["medium", "high", "maximum"]:
-            request = CouncilJobRequest(
-                content=content,
-                mode=mode,
-                reasoning=reasoning
-            )
-
-            scope = prepare_checkpoint(
-                conversation_id, request, storage
-            )
-
-            count = len(list(
-                scope["folder"].glob("*.json")
-            ))
-
-            if scope["resume"] and count:
-                options.append({
-                    "mode": mode,
-                    "reasoning": reasoning,
-                    "content": content,
-                    "saved_responses": count
-                })
+            for membership in ("all", "without_claude"):
+                for chairman in ["auto", *selected_models(membership)]:
+                    request = CouncilJobRequest(content=content, mode=mode, reasoning=reasoning, members=membership, chairman=chairman)
+                    scope = prepare_checkpoint(conversation_id, request, storage)
+                    count = len(list(scope["folder"].glob("*.json")))
+                    if scope["resume"] and count:
+                        options.append({"mode":mode, "reasoning":reasoning, "content":content,
+                                        "members":membership, "chairman":chairman, "saved_responses":count})
 
     return options
 
@@ -419,6 +437,46 @@ from .music_library import router as music_router
 app.include_router(music_router)
 from .studio import router as studio_router
 app.include_router(studio_router)
+
+
+# Council Fluid V3.2 — delete conversation history only.
+@app.delete("/api/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: str):
+    from pathlib import Path
+    # Conversation IDs are generated with uuid.uuid4() in this application.
+    try:
+        if str(uuid.UUID(conversation_id)) != conversation_id:
+            raise ValueError("Noncanonical ID")
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if any(job.get("conversation_id") == conversation_id and not job.get("done")
+           for job in COUNCIL_JOBS.values()):
+        raise HTTPException(status_code=409, detail="This chat is still running. Finish the request before deleting it.")
+    conversation = storage.get_conversation(conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    try:
+        locator = getattr(storage, "get_conversation_path", None)
+        if callable(locator):
+            path = Path(locator(conversation_id))
+        elif hasattr(storage, "DATA_DIR"):
+            path = Path(storage.DATA_DIR) / (conversation_id + ".json")
+        else:
+            raise ValueError("Unknown conversation storage layout")
+        # Never follow a symlink or delete anything outside the data directory.
+        resolved = path.resolve()
+        root = Path("data").resolve()
+        if (path.is_symlink() or not resolved.is_relative_to(root)
+                or resolved.name != conversation_id + ".json"
+                or not resolved.is_file()):
+            raise ValueError("Unexpected conversation path")
+        persisted = json.loads(resolved.read_text(encoding="utf-8"))
+        if persisted != conversation or persisted.get("id") != conversation_id:
+            raise ValueError("Stored conversation mismatch")
+        resolved.unlink()
+    except (OSError, ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=500, detail="Could not safely delete this conversation. No other data was changed.")
+    return {"deleted": True, "id": conversation_id}
 
 
 if __name__ == "__main__":

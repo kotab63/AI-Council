@@ -36,37 +36,51 @@ export default function ChatInterface({
       .then(data => setArtistBrief(data.content || ''))
       .catch(() => setArtistBrief(''));
   }, []);
+  const [members, setMembers] = useState('all');
+  const [chairman, setChairman] = useState('auto');
+  const [cap, setCap] = useState(null);
+  const [capError, setCapError] = useState('');
+  async function refreshEligibility() {
+    setCapError('');
+    try { const r=await fetch('/api/studio/capabilities',{cache:'no-store'}); if(!r.ok) throw new Error('Privacy catalog unavailable'); setCap(await r.json()); }
+    catch(e){setCap(null);setCapError(e.message);}
+  }
+  useEffect(()=>{refreshEligibility();},[]);
+  const activeModels = (cap?.models||[]).filter(m=>members==='all'||!m.id.startsWith('anthropic/'));
+  const blocked = !cap || activeModels.length!==(members==='all'?4:3) || activeModels.some(m=>!m.zdr) || (chairman!=='auto'&&!activeModels.some(m=>m.id===chairman));
+  const changeMembers = value => {setMembers(value);if(value==='without_claude'&&chairman.startsWith('anthropic/'))setChairman('auto');};
+  const n=members==='all'?4:3;
   const [mode, setMode] = useState('standard');
   const [reasoning, setReasoning] = useState('high');
   const [budget, setBudget] = useState('5');
   const [dailyBudget, setDailyBudget] = useState('10');
   const callCount = {
-    quick: 5,
-    standard: 9,
-    deep: 13,
-    maximum: 21,
-    adaptive: '13–21'
+    quick: n+1,
+    standard: 2*n+1,
+    deep: 3*n+1,
+    maximum: 5*n+1,
+    adaptive: `${3*n+1}–${5*n+1}`
   };
   const messagesEndRef = useRef(null);
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
 
   useEffect(() => {
     scrollToBottom();
   }, [conversation]);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (conversation && input.trim() && !isLoading) {
+    if (conversation && input.trim() && !isLoading && !blocked) {
       const rawContent = useArtistBrief && artistBrief
         ? `ARTIST PROJECT BRIEF:\n${artistBrief}\n\nCURRENT REQUEST:\n${input}`
         : input;
 
       const content = applyWorkflow(workflow, rawContent);
 
-      onSendMessage(
+      const submitted = await onSendMessage(
         libraryContext
           ? `ARTIST LIBRARY MATERIAL:\n${libraryContext}\n\n` +
             `Treat the library as reference material. ` +
@@ -77,11 +91,13 @@ export default function ChatInterface({
         {
       mode,
       reasoning,
+      members,
+      chairman,
       budget_usd: budget === 'unlimited' ? null : Number(budget),
       daily_budget_usd: dailyBudget === 'unlimited'
         ? null : Number(dailyBudget)
     });
-      setInput('');
+      if (submitted) setInput('');
       if (window.innerWidth < 1180) setTools(false);
     }
   };
@@ -191,9 +207,10 @@ export default function ChatInterface({
             <button type="button" className="cw-tool" onClick={()=>onWorkspaceChange('studio')}>≋ <span>Audio</span></button>
             <span className="cw-chip">{WORKFLOWS[workflow].label} · {reasoning}</span>
             <span className="cw-send-spacer"/>
-            <button type="submit" className="send-button" aria-label="Send message" disabled={!input.trim()||isLoading}>↑</button>
+            <button type="submit" className="send-button" aria-label="Send message" disabled={!input.trim()||isLoading||blocked}>↑</button>
           </div>
-          <div className="cw-compose-meta">{callCount[mode]} planned calls · {budget==='unlimited'?'Unlimited':'$'+budget} session estimate{useArtistBrief?' · Artist brief':''}{libraryContext?' · '+libraryContext.length.toLocaleString()+' attached characters':''}</div>
+          {blocked&&<small role="status">{capError||'Selected Council not eligible under strict privacy.'} <button type="button" className="cw-tool" onClick={()=>{setTools(true);refreshEligibility();}}>Review members</button></small>}
+          <div className="cw-compose-meta">{callCount[mode]} planned calls · {n} members · {chairman==='auto'?'Auto chairman':chairman.split('/').at(-1)} · {budget==='unlimited'?'Unlimited':'$'+budget} session estimate{useArtistBrief?' · Artist brief':''}{libraryContext?' · '+libraryContext.length.toLocaleString()+' attached characters':''}</div>
         </form>
       )}
       </div>
@@ -204,14 +221,17 @@ export default function ChatInterface({
         <details className="cg-tool-group"><summary>◫ Analyze &amp; A&amp;R</summary>{[['lyrical_ar','Lyrical A&R'],['album_ar','Album A&R'],['recording','Recording & arrangement'],['release','Release strategy'],['general','General']].filter(([id])=>WORKFLOWS[id]).map(([id,label])=><button type="button" key={id} disabled={isLoading} aria-pressed={workflow===id} onClick={()=>chooseWorkflow(id)}>{label}<small>{WORKFLOWS[id].description}</small></button>)}</details>
         <section className="cg-settings">            <h3>Council settings</h3>
             <div className="cw-field-grid">
-              <label>Collaboration<select value={mode} disabled={isLoading} onChange={e=>setMode(e.target.value)}><option value="quick">Quick · 5 calls</option><option value="standard">Standard · 9 calls</option><option value="deep">Deep · 13 calls</option><option value="maximum">Maximum · 21 calls</option><option value="adaptive">Adaptive · 13–21 calls</option></select></label>
+              <label>Collaboration<select value={mode} disabled={isLoading} onChange={e=>setMode(e.target.value)}><option value="quick">Quick · {callCount.quick} calls</option><option value="standard">Standard · {callCount.standard} calls</option><option value="deep">Deep · {callCount.deep} calls</option><option value="maximum">Maximum · {callCount.maximum} calls</option><option value="adaptive">Adaptive · {callCount.adaptive} calls</option></select></label>
+              <label>Council members<select value={members} disabled={isLoading} onChange={e=>changeMembers(e.target.value)}><option value="all">All four · strict</option><option value="without_claude">GPT + Gemini + Grok (omit Claude)</option></select></label>
+              <label>Chairman<select value={chairman} disabled={isLoading} onChange={e=>setChairman(e.target.value)}><option value="auto">Auto · peer rankings</option>{activeModels.map(m=><option key={m.id} value={m.id} disabled={!m.zdr}>{m.id.split('/').at(-1)}{m.zdr?'':' · ZDR unavailable'}</option>)}</select></label>
               <label>Reasoning<select value={reasoning} disabled={isLoading} onChange={e=>setReasoning(e.target.value)}><option value="medium">Medium</option><option value="high">High</option><option value="maximum">Maximum</option></select></label>
               <label>Session budget<select value={budget} disabled={isLoading} onChange={e=>setBudget(e.target.value)}>{[1,3,5,10,15,25].map(n=><option key={n} value={n}>${n}</option>)}<option value="unlimited">Unlimited</option></select></label>
               <label>Daily budget<select value={dailyBudget} disabled={isLoading} onChange={e=>setDailyBudget(e.target.value)}>{[5,10,15,25,50].map(n=><option key={n} value={n}>${n}</option>)}<option value="unlimited">Unlimited</option></select></label>
               <label className="cw-wide">Creative workflow<select value={workflow} disabled={isLoading} onChange={e=>setWorkflow(e.target.value)}>{Object.entries(WORKFLOWS).map(([id,item])=><option key={id} value={id}>{item.label}</option>)}</select><small>{WORKFLOWS[workflow].description}</small></label>
             </div>
             <label className="cw-check"><input type="checkbox" checked={useArtistBrief} disabled={!artistBrief||isLoading} onChange={e=>setUseArtistBrief(e.target.checked)}/> Include Octob3r artist and album brief</label>
-            <small>Budget reservations are estimates, not hard billing caps.</small>
+            <small>{activeModels.map(m=>m.id.split('/').at(-1)+(m.zdr?' eligible':' blocked')).join(' · ')||'Privacy eligibility not verified.'} <button type="button" className="cw-tool" disabled={isLoading} onClick={refreshEligibility}>Refresh</button></small>
+            <small>Budget reservations are estimates, not hard billing caps. Auto uses complete peer rankings; Quick uses the configured default.</small>
         </section>
         <section className="cg-inputs"><h3>Supported inputs</h3><button type="button" onClick={()=>onWorkspaceChange('studio')}>≋ Audio <small>MP3, WAV, M4A · Studio</small></button><button type="button" onClick={()=>onWorkspaceChange('library')}>▤ Lyrics &amp; references <small>TXT / MD · Music Library</small></button><small>Private files are sent to AI providers only through approved analysis or submitted chat context.</small></section>
       </aside>

@@ -12,6 +12,7 @@ export default function Stage3({ finalResponse }) {
       <div className="final-response">
         <div className="chairman-label">
           Chairman: {finalResponse.model.split('/')[1] || finalResponse.model}
+          {finalResponse.chairman_reason&&<div className="cw-muted">{finalResponse.chairman_reason}</div>}
         </div>
         <div className="final-text markdown-content">
           <ReactMarkdown>{finalResponse.response}</ReactMarkdown>
