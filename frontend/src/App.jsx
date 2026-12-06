@@ -1,14 +1,24 @@
 import { useState, useEffect } from 'react';
-import Sidebar from './components/Sidebar';
+import StudioPanel from './components/StudioPanel';
 import ChatInterface from './components/ChatInterface';
 import { api } from './api';
 import './App.css';
+import './CouncilWorkspace.css';
+import './CouncilGlass.css';
 
 function App() {
   const [conversations, setConversations] = useState([]);
   const [currentConversationId, setCurrentConversationId] = useState(null);
   const [currentConversation, setCurrentConversation] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [workspace, setWorkspace] = useState('chat');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [theme, setTheme] = useState(() => { try { const t=localStorage.getItem('council-glass-theme'); return ['light','dark','system'].includes(t)?t:'dark'; } catch {return 'dark';} });
+  const [toolsOpen, setToolsOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1180);
+  const [pins,setPins] = useState(() => {try {const p=JSON.parse(localStorage.getItem('council-glass-pins')||'[]');return Array.isArray(p)?p.filter(x=>typeof x==='string'):[];}catch{return [];}});
+  useEffect(()=>{try{localStorage.setItem('council-glass-theme',theme);}catch{}},[theme]);
+  useEffect(()=>{try{localStorage.setItem('council-glass-pins',JSON.stringify(pins));}catch{}},[pins]);
+  const [search, setSearch] = useState('');
 
   // Load conversations on mount
   useEffect(() => {
@@ -41,20 +51,27 @@ function App() {
   };
 
   const handleNewConversation = async () => {
+    if (isLoading) return;
     try {
       const newConv = await api.createConversation();
       setConversations([
         { id: newConv.id, created_at: newConv.created_at, message_count: 0 },
         ...conversations,
       ]);
+      setCurrentConversation(newConv);
       setCurrentConversationId(newConv.id);
+      setWorkspace('chat');
+      setSidebarOpen(false);
     } catch (error) {
       console.error('Failed to create conversation:', error);
     }
   };
 
   const handleSelectConversation = (id) => {
+    if (isLoading) return;
     setCurrentConversationId(id);
+    setWorkspace('chat');
+    setSidebarOpen(false);
   };
 
   const handleSendMessage = async (content, options) => {
@@ -66,7 +83,11 @@ function App() {
       const userMessage = { role: 'user', content };
       setCurrentConversation((prev) => ({
         ...prev,
-        messages: [...prev.messages, userMessage],
+        messages: options?.resume
+          && prev.messages.at(-1)?.role === 'user'
+          && prev.messages.at(-1)?.content === content
+          ? prev.messages
+          : [...prev.messages, userMessage],
       }));
 
       // Create a partial assistant message that will be updated progressively
@@ -173,6 +194,7 @@ function App() {
     } catch (error) {
       console.error('Failed to send message:', error);
       window.alert('Council error: ' + error.message);
+      await loadConversation(currentConversationId);
       setCurrentConversation((prev) => ({
         ...prev,
         messages: prev.messages.map((msg, index) =>
@@ -185,19 +207,40 @@ function App() {
     }
   };
 
+  const visibleConversations = conversations.filter(c => (c.title || 'New conversation').toLowerCase().includes(search.toLowerCase()));
+  const openWorkspace = value => { setWorkspace(value); setSidebarOpen(false); };
+  const togglePin = id => setPins(old=>old.includes(id)?old.filter(x=>x!==id):[id,...old]);
+  const renderConversation = c => <div key={c.id} className={'cg-history-row'+(workspace==='chat'&&currentConversationId===c.id?' cg-selected':'')}>
+    <button type="button" className="cg-history-main" title={c.title||'New conversation'} disabled={isLoading} onClick={()=>handleSelectConversation(c.id)}><span className="cg-history-icon" aria-hidden="true">◫</span><span>{c.title||'New conversation'}</span></button>
+    <button type="button" className="cg-pin" aria-label={(pins.includes(c.id)?'Unpin ':'Pin ')+(c.title||'conversation')} aria-pressed={pins.includes(c.id)} onClick={()=>togglePin(c.id)}>{pins.includes(c.id)?'★':'☆'}</button>
+  </div>;
   return (
-    <div className="app">
-      <Sidebar
-        conversations={conversations}
-        currentConversationId={currentConversationId}
-        onSelectConversation={handleSelectConversation}
-        onNewConversation={handleNewConversation}
-      />
-      <ChatInterface
-        conversation={currentConversation}
-        onSendMessage={handleSendMessage}
-        isLoading={isLoading}
-      />
+    <div className="app council-shell cg-shell" data-theme={theme}>
+      {sidebarOpen && <button type="button" aria-label="Close navigation" className="cw-overlay" onClick={()=>setSidebarOpen(false)}/>}
+      <aside className={'cw-sidebar'+(sidebarOpen?' cw-sidebar-open':'')}>
+        <div className="cw-brand"><span className="cg-orb" aria-hidden="true"/><span>Council<span className="cw-brand-sub">OCTOB3R STUDIO</span></span></div>
+        <button type="button" className="cw-new" onClick={handleNewConversation} disabled={isLoading}><span>＋</span> New chat</button>
+        <input className="cw-search" aria-label="Search conversations" placeholder="Search conversations" value={search} onChange={e=>setSearch(e.target.value)}/>
+        <div className="cw-history">
+          {visibleConversations.some(c=>pins.includes(c.id))&&<><div className="cw-history-title">Pinned</div>{visibleConversations.filter(c=>pins.includes(c.id)).map(renderConversation)}</>}
+          <div className="cw-history-title">Recent</div>
+          {visibleConversations.filter(c=>!pins.includes(c.id)).map(renderConversation)}
+          {!visibleConversations.length&&<small>No matching conversations</small>}
+        </div>
+        <footer className="cw-sidebar-footer"><div className="cg-profile"><span className="cg-avatar">3</span><span><strong>Octob3r</strong><small>Artist · Creator</small></span></div><label>Appearance <select aria-label="Appearance" value={theme} onChange={e=>setTheme(e.target.value)}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></label><small>Keep forwarded ports private.</small></footer>
+      </aside>
+      <main className="cw-main">
+        <header className="cw-top cg-top"><button type="button" className="cw-menu" onClick={()=>setSidebarOpen(v=>!v)} aria-label="Toggle navigation">☰</button>
+          <nav className="cg-segment" aria-label="Workspaces">{[['chat','◫','Chat'],['studio','≋','Studio'],['library','▤','Library']].map(([id,icon,label])=><button key={id} type="button" aria-current={workspace===id?'page':undefined} onClick={()=>openWorkspace(id)}><span aria-hidden="true">{icon}</span>{label}</button>)}</nav>
+          <div className="cg-header-actions"><span className="cg-status" role="status">{isLoading?'Council working…':'Council'}</span>{workspace==='chat'&&<button type="button" className="cg-icon-button" aria-label="Toggle tools" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}>⚙</button>}</div>
+        </header>
+        <section className="cw-pane cw-chat-pane" hidden={workspace==='studio'}>
+          <ChatInterface conversation={currentConversation} onSendMessage={handleSendMessage} isLoading={isLoading} workspace={workspace} toolsOpen={toolsOpen} onToolsChange={setToolsOpen} onWorkspaceChange={openWorkspace} onNewConversation={handleNewConversation}/>
+        </section>
+        <section className="cw-pane cw-studio-pane" hidden={workspace!=='studio'}>
+          <StudioPanel isLoading={isLoading} visible={workspace==='studio'}/>
+        </section>
+      </main>
     </div>
   );
 }

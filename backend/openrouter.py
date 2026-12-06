@@ -62,6 +62,10 @@ async def query_model(
         "xhigh": 32768,
     }[effort]
 
+    # Gemini needs additional room for reasoning and output.
+    if model == "google/gemini-4-carbon" and effort == "high":
+        completion_budget = 32768
+
     payload["max_completion_tokens"] = completion_budget
 
     print(
@@ -94,15 +98,21 @@ async def query_model(
             )
             return cached
 
-        from .budget import reserve, settle, BudgetPaused
+        from .budget import budgeted_request, settle
 
-        try:
-            reservation = reserve(payload)
-        except BudgetPaused as exc:
-            print(str(exc), flush=True)
-            return None
+        # Strict privacy applies to every new provider call.
+        payload.setdefault("provider", {}).update({
+            "require_parameters": True,
+            "data_collection": "deny",
+            "zdr": True
+        })
 
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        print(
+            f"PRIVATE STUDIO: {model} | ZDR required",
+            flush=True
+        )
+
+        async with budgeted_request(payload) as reservation, httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 OPENROUTER_API_URL,
                 headers=headers,

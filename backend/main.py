@@ -44,6 +44,7 @@ class SendMessageRequest(BaseModel):
 class CouncilJobRequest(SendMessageRequest):
     mode: Literal["quick", "standard", "deep", "maximum", "adaptive"] = "deep"
     reasoning: Literal["medium", "high", "maximum"] = "maximum"
+    resume: bool = False
     budget_usd: Literal[1, 3, 5, 10, 15, 25] | None = 5
     daily_budget_usd: Literal[5, 10, 15, 25, 50] | None = 10
 
@@ -154,6 +155,14 @@ async def send_message_stream(conversation_id: str, request: SendMessageRequest)
     if is_resuming() and len(conversation["messages"]) == 1:
         is_first_message = True
 
+    previous = conversation["messages"]
+    if is_resuming():
+        previous = previous[:-1]
+
+    effective_query = build_context_query(
+        request.content, previous
+    )
+
     async def event_generator():
         try:
             # Add user message
@@ -169,18 +178,18 @@ async def send_message_stream(conversation_id: str, request: SendMessageRequest)
 
             # Stage 1: Collect responses
             yield f"data: {json.dumps({'type': 'stage1_start'})}\n\n"
-            stage1_results = await stage1_collect_responses(request.content)
+            stage1_results = await stage1_collect_responses(effective_query)
             yield f"data: {json.dumps({'type': 'stage1_complete', 'data': stage1_results})}\n\n"
 
             # Stage 2: Collect rankings
             yield f"data: {json.dumps({'type': 'stage2_start'})}\n\n"
-            stage2_results, label_to_model = await stage2_collect_rankings(request.content, stage1_results)
+            stage2_results, label_to_model = await stage2_collect_rankings(effective_query, stage1_results)
             aggregate_rankings = calculate_aggregate_rankings(stage2_results, label_to_model)
             yield f"data: {json.dumps({'type': 'stage2_complete', 'data': stage2_results, 'metadata': {'label_to_model': label_to_model, 'aggregate_rankings': aggregate_rankings}})}\n\n"
 
             # Stage 3: Synthesize final answer
             yield f"data: {json.dumps({'type': 'stage3_start'})}\n\n"
-            stage3_result = await stage3_synthesize_final(request.content, stage1_results, stage2_results)
+            stage3_result = await stage3_synthesize_final(effective_query, stage1_results, stage2_results)
             yield f"data: {json.dumps({'type': 'stage3_complete', 'data': stage3_result})}\n\n"
 
             # Wait for title generation if it was started
@@ -262,6 +271,20 @@ async def process_council_job(job, conversation_id, request):
 
 @app.post("/api/conversations/{conversation_id}/jobs")
 async def start_council_job(conversation_id: str, request: CouncilJobRequest):
+    if request.resume:
+        options = find_resume_options(conversation_id)
+
+        if not any(
+            option["mode"] == request.mode
+            and option["reasoning"] == request.reasoning
+            and option["content"] == request.content
+            for option in options
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="No matching recovery checkpoint."
+            )
+
     if storage.get_conversation(conversation_id) is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
@@ -291,6 +314,111 @@ async def get_council_job(job_id: str, after: int = 0):
         "events": job["events"][after:],
         "done": job["done"]
     }
+
+
+
+def build_context_query(content, previous):
+    if not previous:
+        return content
+
+    history = []
+
+    for message in previous[-6:]:
+        if message["role"] == "user":
+            value = message.get("content", "")
+        else:
+            value = (
+                message.get("stage3") or {}
+            ).get("response", "")
+
+        if isinstance(value, str) and value:
+            if len(value) > 6000:
+                value = value[:6000] + "\n[History shortened]"
+
+            history.append({
+                "role": message["role"],
+                "content": value
+            })
+
+    if not history:
+        return content
+
+    return (
+        "CONTINUING CONVERSATION\n"
+        "Use the prior discussion as background. "
+        "Preserve user-approved lyrics and decisions. "
+        "Earlier AI suggestions are not automatically approved.\n\n"
+        + json.dumps(history, ensure_ascii=False)
+        + "\n\nCURRENT USER REQUEST:\n"
+        + content
+    )
+
+
+def find_resume_options(conversation_id):
+    conversation = storage.get_conversation(conversation_id)
+
+    if not conversation:
+        return []
+
+    messages = conversation["messages"]
+
+    if not messages or messages[-1]["role"] != "user":
+        return []
+
+    content = messages[-1]["content"]
+    options = []
+
+    for mode in [
+        "quick", "standard", "deep",
+        "maximum", "adaptive"
+    ]:
+        for reasoning in ["medium", "high", "maximum"]:
+            request = CouncilJobRequest(
+                content=content,
+                mode=mode,
+                reasoning=reasoning
+            )
+
+            scope = prepare_checkpoint(
+                conversation_id, request, storage
+            )
+
+            count = len(list(
+                scope["folder"].glob("*.json")
+            ))
+
+            if scope["resume"] and count:
+                options.append({
+                    "mode": mode,
+                    "reasoning": reasoning,
+                    "content": content,
+                    "saved_responses": count
+                })
+
+    return options
+
+
+@app.get("/api/conversations/{conversation_id}/resume-options")
+async def resume_options(conversation_id: str):
+    return find_resume_options(conversation_id)
+
+
+@app.get("/api/artist-brief")
+async def get_artist_brief():
+    from pathlib import Path
+
+    path = Path("data/artist-brief.md")
+
+    return {
+        "content": path.read_text()
+        if path.exists() else ""
+    }
+
+
+from .music_library import router as music_router
+app.include_router(music_router)
+from .studio import router as studio_router
+app.include_router(studio_router)
 
 
 if __name__ == "__main__":

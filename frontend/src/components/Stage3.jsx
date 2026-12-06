@@ -8,7 +8,16 @@ export default function Stage3({ finalResponse }) {
 
   return (
     <div className="stage stage3">
-      <h3 className="stage-title">Stage 3: Final Council Answer</h3>
+      <h3 className="stage-title">Council recommendation</h3>
+      <div className="final-response">
+        <div className="chairman-label">
+          Chairman: {finalResponse.model.split('/')[1] || finalResponse.model}
+        </div>
+        <div className="final-text markdown-content">
+          <ReactMarkdown>{finalResponse.response}</ReactMarkdown>
+        </div>
+      </div>
+      <details className="cw-debate"><summary>Session details, costs &amp; revisions</summary>
       {finalResponse.planned_calls && (
         <p style={{fontWeight: 600, padding: '8px'}}>
           Mode: {finalResponse.workflow.toUpperCase()}
@@ -109,14 +118,7 @@ export default function Stage3({ finalResponse }) {
         </div>
       )}
 
-      <div className="final-response">
-        <div className="chairman-label">
-          Chairman: {finalResponse.model.split('/')[1] || finalResponse.model}
-        </div>
-        <div className="final-text markdown-content">
-          <ReactMarkdown>{finalResponse.response}</ReactMarkdown>
-        </div>
-      </div>
+      </details>
     </div>
   );
 }

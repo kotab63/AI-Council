@@ -228,3 +228,76 @@ def budget_summary():
         "session_limit": scope.get("budget_usd", 5),
         "daily_limit": scope.get("daily_budget_usd", 10)
     }
+
+
+# Track active reservations within each event loop.
+# This does not retry requests already sent to a provider.
+
+import asyncio
+from contextlib import asynccontextmanager
+
+_active_reservations = {}
+
+
+@asynccontextmanager
+async def budgeted_request(payload):
+    loop = asyncio.get_running_loop()
+    active = _active_reservations.setdefault(loop, set())
+
+    while True:
+        scope = checkpoint_scope.get()
+
+        previous_errors = len(
+            scope.get("budget_errors", [])
+        ) if scope else 0
+
+        try:
+            ticket = reserve(payload)
+            break
+
+        except BudgetPaused:
+            errors = scope.get(
+                "budget_errors", []
+            ) if scope else []
+
+            if not active or len(errors) <= previous_errors:
+                if not active:
+                    _active_reservations.pop(loop, None)
+                raise
+
+            # Remove only the temporary denial.
+            del errors[previous_errors:]
+
+            print(
+                "BUDGET WAIT: " + payload["model"]
+                + " — awaiting active request settlement.",
+                flush=True
+            )
+
+            await asyncio.wait(
+                tuple(active),
+                return_when=asyncio.FIRST_COMPLETED
+            )
+
+            active = _active_reservations.setdefault(
+                loop, set()
+            )
+
+    completion = None
+
+    if ticket is not None:
+        completion = loop.create_future()
+        active.add(completion)
+
+    try:
+        yield ticket
+
+    finally:
+        if completion is not None:
+            active.discard(completion)
+
+            if not completion.done():
+                completion.set_result(None)
+
+        if not active:
+            _active_reservations.pop(loop, None)
